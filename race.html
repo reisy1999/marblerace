@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎱 ギミックマーブルレース v7</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0f182e;
+            min-height: 100vh;
+            font-family: sans-serif;
+            color: #fff;
+            display: flex;
+            gap: 20px;
+            padding: 20px;
+        }
+        .game-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            background: rgba(0,0,0,0.25);
+            border-radius: 20px;
+        }
+        h1 { font-size: 2rem; color: #00d4ff; margin-bottom: 15px; }
+        .controls { display: flex; gap: 12px; margin-bottom: 15px; flex-wrap: wrap; }
+        .btn {
+            padding: 12px 26px;
+            font-size: 1rem;
+            border: none;
+            border-radius: 26px;
+            cursor: pointer;
+        }
+        .btn-start { background: #00ff88; color: #000; }
+        .btn-reset { background: #ff6b6b; color: #fff; }
+        .btn-demo { background: #4ecdc4; color: #000; }
+        .btn-inspect { background: #ffa502; color: #000; }
+        .btn-inspect.active { background: #ffb347; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        #gameCanvas {
+            display: block;
+            border-radius: 14px;
+            width: 100%;
+            max-width: 1500px;
+            height: auto;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.4);
+        }
+        .sidebar {
+            width: 320px;
+            padding: 18px;
+            background: rgba(0,0,0,0.45);
+            border-radius: 20px;
+            backdrop-filter: blur(4px);
+        }
+        .panel {
+            background: rgba(255,255,255,0.1);
+            border-radius: 14px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+        .panel-title { font-size: 1rem; color: #00d4ff; margin-bottom: 10px; }
+        .timer { font-size: 2.2rem; text-align: center; font-family: monospace; }
+        .ranking-list { list-style: none; max-height: 520px; overflow-y: auto; }
+        .inspect-panel { display: none; }
+        .inspect-slider { width: 100%; }
+        .ranking-item {
+            display: flex; align-items: center;
+            padding: 5px; margin-bottom: 3px;
+            border-radius: 5px; background: rgba(255,255,255,0.05);
+            font-size: 0.8rem;
+        }
+        .ranking-item.gold { background: rgba(255,215,0,0.3); }
+        .ranking-item.silver { background: rgba(192,192,192,0.3); }
+        .ranking-item.bronze { background: rgba(205,127,50,0.3); }
+        .rank-num { width: 25px; color: #ffd700; font-weight: bold; }
+        .rank-color { width: 12px; height: 12px; border-radius: 50%; margin-right: 5px; }
+        .info { text-align: center; font-size: 0.8rem; color: #888; }
+        .modal {
+            display: none; position: fixed; top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); z-index: 1000;
+            justify-content: center; align-items: center;
+        }
+        .modal.show { display: flex; }
+        .modal-content {
+            background: #1a1a3a; border-radius: 20px; padding: 25px;
+            text-align: center; border: 3px solid #ffd700; max-width: 350px;
+        }
+        .modal-title { font-size: 1.4rem; color: #ffd700; margin-bottom: 15px; }
+        .final-ranking { list-style: none; margin-bottom: 15px; }
+        .final-ranking li { padding: 6px; margin-bottom: 4px; border-radius: 5px; }
+        .final-ranking .top1 { background: rgba(255,215,0,0.4); font-size: 1.1rem; }
+    </style>
+</head>
+<body>
+    <div class="game-area">
+        <h1>🎱 ギミックマーブルレース v7</h1>
+        <div class="controls">
+            <input type="file" id="csvInput" accept=".csv" style="display:none" onchange="importCSV(event)">
+            <button class="btn btn-demo" onclick="loadDemo()">🎮 デモ30人</button>
+            <button class="btn btn-demo" onclick="document.getElementById('csvInput').click()">📥 CSV読込</button>
+            <button class="btn btn-inspect" id="inspectToggle" onclick="toggleInspectMode()">🛠 コースチェック</button>
+            <button class="btn btn-start" id="startBtn" onclick="startRace()" disabled>🚀 スタート</button>
+            <button class="btn btn-reset" onclick="resetRace()">🔄 リセット</button>
+        </div>
+            <canvas id="gameCanvas" width="1500" height="1200"></canvas>
+    </div>
+    <div class="sidebar">
+        <div class="panel">
+            <div class="panel-title">⏱️ タイム</div>
+            <div class="timer" id="timer">00:00</div>
+        </div>
+        <div class="panel">
+            <div class="panel-title">🏁 ゴール順</div>
+            <ul class="ranking-list" id="rankingList">
+                <li class="info">待機中...</li>
+            </ul>
+        </div>
+        <div class="panel inspect-panel" id="inspectPanel">
+            <div class="panel-title">🧭 コースチェック</div>
+            <input type="range" min="0" max="100" value="0" class="inspect-slider" id="inspectSlider">
+            <div class="info">スライダーで上下移動</div>
+        </div>
+        <div class="info" id="participantInfo">参加者: 0人</div>
+    </div>
+    <div class="modal" id="resultModal">
+        <div class="modal-content">
+            <h2 class="modal-title">🎉 結果 🎉</h2>
+            <ul class="final-ranking" id="finalRanking"></ul>
+            <button class="btn btn-start" onclick="closeModal()">閉じる</button>
+        </div>
+    </div>
+
+<script>
+const { Engine, Render, Runner, Bodies, Body, Composite, Events } = Matter;
+
+const W = 1500;
+const H = 1200;
+const COURSE_H = 3600;
+const BALL_R = 12;
+const GOAL_Y = 2850;
+
+const COLORS = [
+    '#FF6B6B','#4ECDC4','#45B7D1','#96CEB4','#FFEAA7','#DDA0DD','#F7DC6F','#BB8FCE',
+    '#85C1E9','#F8B500','#FF6F61','#6B5B95','#88B04B','#F7CAC9','#92A8D1','#B565A7'
+];
+
+let engine, render, runner;
+let participants = [];
+let marbles = [];
+let finishedMarbles = [];
+let isRacing = false;
+let raceStartTime = 0;
+let cameraY = 0;
+let frameCount = 0;
+
+let startGate = null;
+let snakeWaveRows = [];
+let csvSource = '';
+let escapeZone = null;
+let inspectMode = false;
+let inspectTargetY = 0;
+let inspectSlider = null;
+let bounceZone = null;
+
+function init() {
+    engine = Engine.create();
+    engine.gravity.y = 0.4;
+
+    render = Render.create({
+        canvas: document.getElementById('gameCanvas'),
+        engine: engine,
+        options: { width: W, height: H, wireframes: false, background: 'transparent' }
+    });
+
+    Events.on(render, 'afterRender', customRender);
+    Events.on(engine, 'afterUpdate', onUpdate);
+
+    buildCourse();
+
+    inspectSlider = document.getElementById('inspectSlider');
+    if (inspectSlider) {
+        inspectSlider.addEventListener('input', onInspectSliderChange);
+    }
+
+    Render.run(render);
+    runner = Runner.create();
+    Runner.run(runner, engine);
+}
+
+function buildCourse() {
+    const wall = { isStatic: true, render: { fillStyle: '#1a1a2e' } };
+
+    // 外壁
+    Composite.add(engine.world, Bodies.rectangle(10, COURSE_H/2, 20, COURSE_H, wall));
+    Composite.add(engine.world, Bodies.rectangle(W-10, COURSE_H/2, 20, COURSE_H, wall));
+
+    // スタートゲート
+    startGate = Bodies.rectangle(W/2, 250, W-40, 15, {
+        isStatic: true,
+        render: { fillStyle: '#ff0000' }
+    });
+    Composite.add(engine.world, startGate);
+
+    // 🐍 スネークウェーブ
+    createSnakeWave(320, 8);
+
+    // 🎲 ランダムバウンドゾーン
+    createRandomBounceZone(800, 1300);
+
+    // 🌀 エスケープループサイクルゾーン（カスケードの下）
+    createEscapeLoopZone(2300);
+
+    // ゴール
+    Composite.add(engine.world, Bodies.rectangle(100, GOAL_Y - 120, 200, 15, { ...wall, angle: 0.5 }));
+    Composite.add(engine.world, Bodies.rectangle(W-100, GOAL_Y - 120, 200, 15, { ...wall, angle: -0.5 }));
+
+    Composite.add(engine.world, Bodies.rectangle(W/2, GOAL_Y, W-100, 10, {
+        isStatic: true, isSensor: true,
+        render: { fillStyle: '#00ff00' },
+        label: 'goal'
+    }));
+
+    Composite.add(engine.world, Bodies.rectangle(W/2, GOAL_Y + 110, W-40, 15, wall));
+    Composite.add(engine.world, Bodies.rectangle(W/2, COURSE_H, W, 20, wall));
+}
+
+// ============================================
+// 🐍 スネークウェーブ（修正版：両端からはみ出す）
+// ============================================
+function createSnakeWave(startY, rows) {
+    const rowHeight = 55;
+    const wallWidth = 55;
+    const holeWidth = 32;
+    const unitWidth = wallWidth + holeWidth;
+    const moveAmount = unitWidth / 2;
+
+    for (let row = 0; row < rows; row++) {
+        const y = startY + row * rowHeight;
+        const rowBars = [];
+        
+        // 奇数行は半分ずらす
+        const rowOffset = (row % 2 === 1) ? unitWidth / 2 : 0;
+
+        // 左端からはみ出す位置（-wallWidth）から開始して、右端を超えるまで配置
+        // これで常に両端が壁で塞がる
+        const startX = -wallWidth + rowOffset;
+        const numBars = Math.ceil((W + wallWidth * 2) / unitWidth) + 1;
+
+        for (let i = 0; i < numBars; i++) {
+            const baseX = startX + i * unitWidth + wallWidth / 2;
+            
+            const bar = Bodies.rectangle(baseX, y, wallWidth, 18, {
+                isStatic: true,
+                render: { fillStyle: '#333' },
+                chamfer: { radius: 4 }
+            });
+            Composite.add(engine.world, bar);
+            rowBars.push({ body: bar, baseX: baseX });
+        }
+
+        snakeWaveRows.push({
+            bars: rowBars,
+            y: y,
+            moveAmount: moveAmount
+        });
+    }
+}
+
+function createRandomBounceZone(startY, endY) {
+    bounceZone = { bumpers: [], rails: [] };
+
+    const triangle = Bodies.fromVertices(
+        750,
+        966,
+        [
+            { x: 650, y: 1000 },
+            { x: 850, y: 1000 },
+            { x: 750, y: 900 }
+        ],
+        {
+            isStatic: true,
+            restitution: 1.5,
+            friction: 0.001,
+            render: { fillStyle: '#2e86de' }
+        },
+        true
+    );
+    Composite.add(engine.world, triangle);
+    bounceZone.bumpers.push(triangle);
+
+    const railA = createBounceRail(0, 800, 600, 1000);
+    const railB = createBounceRail(900, 1000, W, 800);
+    bounceZone.rails.push(railA, railB);
+}
+
+function createBounceRail(x1, y1, x2, y2) {
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const centerX = (x1 + x2) / 2;
+    const centerY = (y1 + y2) / 2;
+
+    const rail = Bodies.rectangle(centerX, centerY, length, 24, {
+        isStatic: true,
+        angle,
+        restitution: 1.08,
+        friction: 0.001,
+        render: { fillStyle: '#555' },
+        chamfer: { radius: 8 }
+    });
+    Composite.add(engine.world, rail);
+    return rail;
+}
+
+function updateBounceZone() {}
+
+
+function createEscapeLoopZone(centerY) {
+    const centerX = W / 2;
+    const radius = W / 2 - 10;
+    const segmentCount = 48;
+    const arcLength = (2 * Math.PI * radius) / segmentCount;
+    const thickness = 18;
+    const topGap = Math.PI / 4; // 上部の入口開口
+
+    escapeZone = {
+        center: { x: centerX, y: centerY },
+        radius,
+        segments: [],
+        holePhase: 0,
+        holeAngle: 0
+    };
+
+    for (let i = 0; i < segmentCount; i++) {
+        const theta = (i / segmentCount) * Math.PI * 2;
+        const normalized = (theta + Math.PI * 2) % (Math.PI * 2);
+        const topStart = 1.5 * Math.PI - topGap / 2;
+        const topEnd = 1.5 * Math.PI + topGap / 2;
+        if (normalized > topStart && normalized < topEnd) continue;
+
+        const x = centerX + Math.cos(theta) * radius;
+        const y = centerY + Math.sin(theta) * radius;
+        const segment = Bodies.rectangle(x, y, arcLength + 6, thickness, {
+            isStatic: true,
+            angle: theta + Math.PI / 2,
+            render: { fillStyle: '#222' },
+            chamfer: { radius: 3 }
+        });
+        Composite.add(engine.world, segment);
+        escapeZone.segments.push({ body: segment, theta: normalized });
+    }
+
+    // 上部のガイドレールで中央に誘導
+    const guideOffsetY = centerY - radius - 20;
+    const guideLength = 180;
+    const guideAngle = 0.35;
+    const guideLeft = Bodies.rectangle(centerX - 40, guideOffsetY + guideLength / 3, 12, guideLength, {
+        isStatic: true,
+        angle: guideAngle,
+        render: { fillStyle: '#333' }
+    });
+    const guideRight = Bodies.rectangle(centerX + 40, guideOffsetY + guideLength / 3, 12, guideLength, {
+        isStatic: true,
+        angle: -guideAngle,
+        render: { fillStyle: '#333' }
+    });
+    Composite.add(engine.world, [guideLeft, guideRight]);
+}
+
+function onUpdate() {
+    if (!isRacing && !inspectMode) return;
+    frameCount++;
+
+    updateSnakeWave();
+    updateBounceZone();
+    updateEscapeZone();
+    updateCamera();
+    checkGoal();
+    if (!inspectMode) updateTimer();
+}
+
+function updateSnakeWave() {
+    const offset = Math.sin(frameCount * 0.03) * snakeWaveRows[0].moveAmount;
+    
+    snakeWaveRows.forEach(row => {
+        row.bars.forEach(bar => {
+            Body.setPosition(bar.body, { 
+                x: bar.baseX + offset, 
+                y: row.y 
+            });
+        });
+    });
+}
+
+function updateEscapeZone() {
+    if (!escapeZone) return;
+    escapeZone.holePhase += 0.02;
+    const t = (Math.sin(escapeZone.holePhase) + 1) / 2; // 0～1
+    const holeAngle = t * Math.PI; // 3時→9時
+    escapeZone.holeAngle = holeAngle;
+    const holeWidth = 0.4; // ラジアン幅（ボールより少し広い）
+
+    escapeZone.segments.forEach(seg => {
+        const theta = seg.theta;
+        const isBottomHalf = theta >= 0 && theta <= Math.PI;
+        if (!isBottomHalf) {
+            seg.body.isSensor = false;
+            seg.body.render.fillStyle = '#222';
+            return;
+        }
+        const diff = Math.atan2(Math.sin(theta - holeAngle), Math.cos(theta - holeAngle));
+        const open = Math.abs(diff) < holeWidth / 2;
+        seg.body.isSensor = open;
+        seg.body.render.fillStyle = open ? '#00ff99' : '#222';
+    });
+}
+
+function updateCamera() {
+    if (inspectMode) {
+        cameraY += (inspectTargetY - cameraY) * 0.15;
+        cameraY = Math.max(0, Math.min(cameraY, COURSE_H - H));
+        return;
+    }
+    const active = marbles.filter(m => !m.finished).sort((a,b) => b.body.position.y - a.body.position.y);
+    const leaders = active.slice(0, 5);
+    if (leaders.length === 0) return;
+
+    const avgY = leaders.reduce((s, m) => s + m.body.position.y, 0) / leaders.length;
+    const targetY = avgY + 50 - H / 2;
+
+    cameraY += (targetY - cameraY) * 0.05;
+    cameraY = Math.max(0, Math.min(cameraY, COURSE_H - H));
+}
+
+function checkGoal() {
+    marbles.forEach(m => {
+        if (m.finished) return;
+        if (m.body.position.y > GOAL_Y - 10) {
+            m.finished = true;
+            m.rank = finishedMarbles.length + 1;
+            finishedMarbles.push(m);
+            updateRankingUI();
+            if (finishedMarbles.length >= 10) endRace();
+        }
+    });
+}
+
+function updateTimer() {
+    const s = Math.floor((performance.now() - raceStartTime) / 1000);
+    document.getElementById('timer').textContent =
+        `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;
+}
+
+function customRender() {
+    const ctx = document.getElementById('gameCanvas').getContext('2d');
+
+    ctx.fillStyle = '#87CEEB';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    [[60,80],[200,150],[400,100],[100,400],[350,500]].forEach(([x, y]) => {
+        const cy = ((y - cameraY * 0.15) % 800 + 800) % 800;
+        ctx.beginPath();
+        ctx.arc(x, cy, 20, 0, Math.PI*2);
+        ctx.arc(x+18, cy-5, 15, 0, Math.PI*2);
+        ctx.arc(x+35, cy, 20, 0, Math.PI*2);
+        ctx.fill();
+    });
+
+    ctx.save();
+    ctx.translate(0, -cameraY);
+
+    if (inspectMode) drawInspectGrid(ctx);
+
+    Composite.allBodies(engine.world).forEach(body => {
+        if (body.label === 'marble') return;
+        const v = body.vertices;
+        ctx.beginPath();
+        ctx.moveTo(v[0].x, v[0].y);
+        for (let i = 1; i < v.length; i++) ctx.lineTo(v[i].x, v[i].y);
+        ctx.closePath();
+        ctx.fillStyle = body.render.fillStyle;
+        ctx.fill();
+    });
+
+    ctx.fillStyle = '#00ff00';
+    ctx.fillRect(50, GOAL_Y - 5, W-100, 10);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('GOAL', W/2 - 20, GOAL_Y + 3);
+
+    const sorted = [...marbles].filter(m => !m.finished).sort((a,b) => b.body.position.y - a.body.position.y);
+
+    marbles.forEach(m => {
+        if (m.finished) return;
+        const p = m.body.position;
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, BALL_R, 0, Math.PI*2);
+        ctx.fillStyle = m.color;
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        const rank = sorted.indexOf(m);
+        if (rank >= 0 && rank < 10) {
+            ctx.font = 'bold 10px sans-serif';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 3;
+            ctx.strokeText(m.name, p.x - 15, p.y - 16);
+            ctx.fillStyle = '#fff';
+            ctx.fillText(m.name, p.x - 15, p.y - 16);
+        }
+    });
+
+    ctx.restore();
+}
+
+function drawInspectGrid(ctx) {
+    const stepX = 100;
+    const stepY = 100;
+    ctx.lineWidth = 1;
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+    for (let x = 0; x <= W; x += stepX) {
+        ctx.beginPath();
+        ctx.moveTo(x, cameraY - 20);
+        ctx.lineTo(x, cameraY + H + 20);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = '16px monospace';
+        ctx.fillText(`x:${x}`, x + 6, cameraY + 18);
+    }
+
+    const yStart = Math.max(0, Math.floor(cameraY / stepY) * stepY);
+    const yEnd = Math.min(COURSE_H, cameraY + H + stepY);
+
+    for (let y = yStart; y <= yEnd; y += stepY) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.font = '16px monospace';
+        ctx.fillText(`y:${y}`, 10, y - 6);
+    }
+}
+
+function createMarbles() {
+    marbles = [];
+    finishedMarbles = [];
+
+    participants.forEach((name, i) => {
+        const color = COLORS[i % COLORS.length];
+        const x = 50 + Math.random() * (W - 100);
+        const y = 30 + Math.random() * 180;
+
+        const body = Bodies.circle(x, y, BALL_R, {
+            restitution: 0.6,
+            friction: 0.001,
+            frictionAir: 0.001,
+            render: { fillStyle: color },
+            label: 'marble'
+        });
+
+        Composite.add(engine.world, body);
+        marbles.push({ body, name, color, finished: false, rank: 0 });
+    });
+}
+
+function startRace() {
+    if (inspectMode) setInspectMode(false);
+    if (participants.length === 0) return;
+    resetRace();
+    createMarbles();
+
+    let count = 3;
+    const timer = document.getElementById('timer');
+    const iv = setInterval(() => {
+        timer.textContent = count > 0 ? count : 'GO!';
+        if (count <= 0) {
+            clearInterval(iv);
+            Composite.remove(engine.world, startGate);
+            isRacing = true;
+            raceStartTime = performance.now();
+            document.getElementById('startBtn').disabled = true;
+        }
+        count--;
+    }, 600);
+}
+
+function endRace() {
+    isRacing = false;
+    setTimeout(showResult, 500);
+}
+
+function resetRace() {
+    isRacing = false;
+    frameCount = 0;
+    cameraY = 0;
+
+    marbles.forEach(m => Composite.remove(engine.world, m.body));
+    marbles = [];
+    finishedMarbles = [];
+
+    if (!Composite.get(engine.world, startGate.id, 'body')) {
+        Composite.add(engine.world, startGate);
+    }
+    Body.setPosition(startGate, { x: W/2, y: 250 });
+
+    document.getElementById('timer').textContent = '00:00';
+    document.getElementById('rankingList').innerHTML = '<li class="info">待機中...</li>';
+    const startBtn = document.getElementById('startBtn');
+    if (inspectMode) {
+        startBtn.disabled = true;
+    } else {
+        startBtn.disabled = participants.length === 0;
+    }
+}
+
+function updateRankingUI() {
+    const list = document.getElementById('rankingList');
+    if (finishedMarbles.length === 0) {
+        list.innerHTML = '<li class="info">待機中...</li>';
+        return;
+    }
+
+    list.innerHTML = finishedMarbles.slice(0, 10).map((m, i) => `
+        <li class="ranking-item ${i===0?'gold':i===1?'silver':i===2?'bronze':''}">
+            <span class="rank-num">${i+1}</span>
+            <span class="rank-color" style="background:${m.color}"></span>
+            ${m.name}
+        </li>
+    `).join('');
+}
+
+function showResult() {
+    const medals = ['🥇','🥈','🥉'];
+    document.getElementById('finalRanking').innerHTML = finishedMarbles.slice(0,10).map((m,i) => `
+        <li class="${i===0?'top1':''}">
+            ${medals[i] || (i+1)+'位'}
+            <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${m.color}"></span>
+            ${m.name}
+        </li>
+    `).join('');
+    document.getElementById('resultModal').classList.add('show');
+}
+
+function closeModal() {
+    document.getElementById('resultModal').classList.remove('show');
+}
+
+function loadDemo() {
+    const names = ['佐藤','鈴木','高橋','田中','渡辺','伊藤','山本','中村','小林','加藤',
+        '吉田','山田','佐々木','山口','松本','井上','木村','林','清水','森',
+        '藤田','後藤','岡田','長谷川','村上','近藤','石川','斎藤','坂本','遠藤'];
+
+    participants = names.slice(0, 30);
+    csvSource = '';
+    document.getElementById('participantInfo').textContent = `参加者: ${participants.length}人 (デモ)`;
+    document.getElementById('startBtn').disabled = false;
+    resetRace();
+}
+
+function importCSV(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = e => {
+        const text = e.target.result;
+        const lines = text.split(/\r?\n/);
+        const names = [];
+
+        lines.forEach(line => {
+            if (!line.trim()) return;
+            const [first] = line.split(',');
+            if (!first) return;
+            const name = first.trim();
+            if (!name) return;
+            if (/^(name|氏名)$/i.test(name)) return;
+            names.push(name);
+        });
+
+        if (names.length < 200) {
+            alert('200人分の職員名を含むCSVを読み込んでください。');
+            participants = [];
+            document.getElementById('participantInfo').textContent = '参加者: 0人';
+            document.getElementById('startBtn').disabled = true;
+            resetRace();
+            return;
+        }
+
+        participants = names.slice(0, 200);
+        csvSource = file.name;
+        document.getElementById('participantInfo').textContent = `参加者: ${participants.length}人 (CSV: ${csvSource})`;
+        document.getElementById('startBtn').disabled = false;
+        resetRace();
+    };
+    reader.readAsText(file, 'utf-8');
+}
+
+function toggleInspectMode() {
+    setInspectMode(!inspectMode);
+}
+
+function setInspectMode(active) {
+    inspectMode = active;
+    const panel = document.getElementById('inspectPanel');
+    const btn = document.getElementById('inspectToggle');
+
+    if (inspectMode) {
+        resetRace();
+        inspectTargetY = 0;
+        cameraY = 0;
+        if (inspectSlider) inspectSlider.value = 0;
+        if (panel) panel.style.display = 'block';
+        if (btn) {
+            btn.textContent = '🛠 コースチェック中';
+            btn.classList.add('active');
+        }
+    } else {
+        if (panel) panel.style.display = 'none';
+        if (btn) {
+            btn.textContent = '🛠 コースチェック';
+            btn.classList.remove('active');
+        }
+        document.getElementById('startBtn').disabled = participants.length === 0;
+    }
+}
+
+function onInspectSliderChange(e) {
+    const value = Number(e.target.value || 0) / 100;
+    inspectTargetY = value * (COURSE_H - H);
+}
+
+init();
+</script>
+</body>
+</html>
